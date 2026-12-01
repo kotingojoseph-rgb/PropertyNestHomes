@@ -156,6 +156,7 @@ export default function Buy() {
                 bathrooms={property.bathrooms}
                 size={property.area || "N/A"}
                 status={property.status}
+                promotionPlan={property.promotion_plan}
               />
             ))}
 

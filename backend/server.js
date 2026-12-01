@@ -267,9 +267,24 @@ async function runChatMigrations() {
   }
 }
 
+async function runPromotionMigrations() {
+  try {
+    await pool.query(`
+      ALTER TABLE property_promotions
+      ADD COLUMN IF NOT EXISTS currency VARCHAR(3) NOT NULL DEFAULT 'NGN'
+    `);
+
+    console.log("✅ Property promotion database migration completed");
+  } catch (error) {
+    console.error("❌ Property promotion database migration failed:", error);
+    throw error;
+  }
+}
+
 initSocket(server);
 
 runChatMigrations()
+  .then(() => runPromotionMigrations())
   .then(() => {
     server.listen(PORT, () => {
       console.log(`🚀 PropertyNestHomes API running on port ${PORT}`);

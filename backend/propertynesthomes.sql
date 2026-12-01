@@ -404,6 +404,7 @@ CREATE TABLE IF NOT EXISTS property_promotions (
     start_date DATE,
     end_date DATE,
     status VARCHAR(50) DEFAULT 'active',
+    currency VARCHAR(3) NOT NULL DEFAULT 'NGN',
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 

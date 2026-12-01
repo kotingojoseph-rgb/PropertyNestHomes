@@ -119,13 +119,40 @@ const getAllProperties = async (req, res) => {
     const query = `
       SELECT
         p.*,
-        pi.image_url AS cover_image
+        pi.image_url AS cover_image,
+        active_promotion.plan AS promotion_plan,
+        active_promotion.end_date AS promotion_end_date
       FROM properties p
       LEFT JOIN property_images pi
         ON pi.property_id = p.id
        AND pi.is_cover = true
+      LEFT JOIN LATERAL (
+        SELECT
+          pp.plan,
+          pp.end_date
+        FROM property_promotions pp
+        WHERE pp.property_id = p.id
+          AND pp.status = 'active'
+          AND (pp.end_date IS NULL OR pp.end_date >= CURRENT_DATE)
+        ORDER BY
+          CASE pp.plan
+            WHEN 'business' THEN 3
+            WHEN 'premium' THEN 2
+            WHEN 'featured' THEN 1
+            ELSE 0
+          END DESC,
+          pp.created_at DESC
+        LIMIT 1
+      ) active_promotion ON TRUE
       ${whereClause}
-      ORDER BY p.created_at DESC
+      ORDER BY
+        CASE active_promotion.plan
+          WHEN 'business' THEN 3
+          WHEN 'premium' THEN 2
+          WHEN 'featured' THEN 1
+          ELSE 0
+        END DESC,
+        p.created_at DESC
     `;
 
     const result = await pool.query(query, values);

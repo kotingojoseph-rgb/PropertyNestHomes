@@ -35,6 +35,7 @@ export default function PropertyCard({
   bathrooms,
   size,
   status,
+  promotionPlan,
 }) {
   const fallbackImage =
     fallbackImages[(Number(id) || 0) % fallbackImages.length];
@@ -44,6 +45,12 @@ export default function PropertyCard({
   );
 
   const [liked, setLiked] = useState(false);
+
+  const promotionLabel = {
+    featured: "Featured promoted",
+    premium: "Premium promoted",
+    business: "Business promoted",
+  }[promotionPlan];
 
   useEffect(() => {
     setDisplayImage(image || fallbackImage);
@@ -183,6 +190,12 @@ export default function PropertyCard({
       </div>
 
       <div className="p-4 sm:p-5">
+        {promotionLabel && (
+          <span className="mb-3 inline-flex rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">
+            {promotionLabel}
+          </span>
+        )}
+
         <h3 className="line-clamp-2 text-lg font-bold sm:text-xl">
           {title || "Untitled Property"}
         </h3>

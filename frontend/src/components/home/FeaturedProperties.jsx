@@ -108,6 +108,7 @@ export default function FeaturedProperties() {
                 bathrooms={property.bathrooms}
                 size={property.area}
                 status={property.status}
+                promotionPlan={property.promotion_plan}
               />
             ))}
           </div>
