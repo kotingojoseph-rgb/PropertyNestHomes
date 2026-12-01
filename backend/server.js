@@ -274,7 +274,12 @@ async function runPromotionMigrations() {
       ADD COLUMN IF NOT EXISTS currency VARCHAR(3) NOT NULL DEFAULT 'NGN'
     `);
 
-    console.log("✅ Property promotion database migration completed");
+    await pool.query(`
+      ALTER TABLE payments
+      ADD COLUMN IF NOT EXISTS promotion_plan VARCHAR(30)
+    `);
+
+    console.log("✅ Property promotion database migrations completed");
   } catch (error) {
     console.error("❌ Property promotion database migration failed:", error);
     throw error;

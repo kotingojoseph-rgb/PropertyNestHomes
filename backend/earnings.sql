@@ -18,6 +18,7 @@ CREATE TABLE IF NOT EXISTS payments (
     payment_type VARCHAR(100) NOT NULL,
     status VARCHAR(50) DEFAULT 'pending',
     reference VARCHAR(255),
+    promotion_plan VARCHAR(30),
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 

@@ -52,7 +52,7 @@ async function handleChargeSuccess(client, data) {
 
   const existing = await client.query(
     `
-    SELECT id
+    SELECT *
     FROM payments
     WHERE reference = $1
     FOR UPDATE
@@ -60,7 +60,15 @@ async function handleChargeSuccess(client, data) {
     [reference]
   );
 
-  if (existing.rows.length > 0) {
+  const existingPayment = existing.rows[0] || null;
+
+  if (
+    existingPayment &&
+    !(
+      String(existingPayment.payment_type).toLowerCase() === "promotion" &&
+      existingPayment.status === "pending"
+    )
+  ) {
     return {
       duplicate: true,
     };
@@ -77,8 +85,18 @@ async function handleChargeSuccess(client, data) {
   const userId = metadata.user_id || null;
   const propertyId = metadata.property_id || null;
 
-  const paymentType =
-    metadata.payment_type || "customer_payment";
+  const paymentType = String(
+    metadata.payment_type || "customer_payment"
+  ).trim().toLowerCase();
+
+  if (
+    existingPayment &&
+    String(paymentType).toLowerCase() !== "promotion"
+  ) {
+    throw new Error(
+      "Payment reference does not match promotion metadata"
+    );
+  }
 
   /*
    * Investment payment.
@@ -387,7 +405,32 @@ async function handleChargeSuccess(client, data) {
    * - the exact server-defined price
    */
   if (paymentType === "promotion") {
+    if (!existingPayment) {
+      throw new Error(
+        "No pending promotion payment exists for this reference"
+      );
+    }
+
     const promotionCurrency = String(data.currency || "").toUpperCase();
+
+    if (existingPayment.status !== "pending") {
+      throw new Error("Promotion payment is not pending");
+    }
+
+    if (
+      String(existingPayment.payment_type).toLowerCase() !== "promotion" ||
+      Number(existingPayment.user_id) !== Number(userId) ||
+      Number(existingPayment.property_id) !== Number(propertyId) ||
+      String(existingPayment.promotion_plan || "").toLowerCase() !== plan ||
+      Number(existingPayment.amount) !== promotionPrices[plan] ||
+      String(existingPayment.currency || "").toUpperCase() !== "NGN" ||
+      String(existingPayment.gateway || "").toLowerCase() !== "paystack" ||
+      existingPayment.wallet_posted !== false
+    ) {
+      throw new Error(
+        "Pending promotion payment does not match Paystack metadata"
+      );
+    }
 
     if (promotionCurrency !== "NGN") {
       throw new Error(
@@ -451,33 +494,43 @@ async function handleChargeSuccess(client, data) {
   /*
    * Record the successful Paystack payment.
    */
-  const paymentResult = await client.query(
-    `
-    INSERT INTO payments
-    (
-      user_id,
-      property_id,
-      amount,
-      payment_type,
-      status,
-      reference,
-      currency,
-      gateway,
-      wallet_posted
-    )
-    VALUES
-    ($1,$2,$3,$4,'completed',
-     $5,'NGN','paystack',FALSE)
-    RETURNING *
-    `,
-    [
-      userId,
-      propertyId,
-      amount,
-      paymentType,
-      reference,
-    ]
-  );
+  let paymentResult;
+
+  if (paymentType === "promotion") {
+    // Reuse the pending payment created before Paystack checkout.
+    paymentResult = {
+      rows: [existingPayment],
+    };
+  } else {
+    // Preserve the existing payment flow for all other payment types.
+    paymentResult = await client.query(
+      `
+      INSERT INTO payments
+      (
+        user_id,
+        property_id,
+        amount,
+        payment_type,
+        status,
+        reference,
+        currency,
+        gateway,
+        wallet_posted
+      )
+      VALUES
+      ($1,$2,$3,$4,'completed',
+       $5,'NGN','paystack',FALSE)
+      RETURNING *
+      `,
+      [
+        userId,
+        propertyId,
+        amount,
+        paymentType,
+        reference,
+      ]
+    );
+  }
 
   /*
    * Credit the platform wallet.
@@ -497,19 +550,45 @@ async function handleChargeSuccess(client, data) {
   /*
    * Mark payment as posted to wallet.
    */
-  await client.query(
-    `
-    UPDATE payments
-    SET
-      wallet_transaction_id = $1,
-      wallet_posted = TRUE
-    WHERE id = $2
-    `,
-    [
-      walletResult.transaction.id,
-      paymentResult.rows[0].id,
-    ]
-  );
+  if (paymentType === "promotion") {
+    const completedPayment = await client.query(
+      `
+      UPDATE payments
+      SET
+        status = 'completed',
+        wallet_transaction_id = $1,
+        wallet_posted = TRUE
+      WHERE id = $2
+        AND status = 'pending'
+        AND wallet_posted = FALSE
+      RETURNING id
+      `,
+      [
+        walletResult.transaction.id,
+        paymentResult.rows[0].id,
+      ]
+    );
+
+    if (completedPayment.rowCount !== 1) {
+      throw new Error(
+        "Could not safely complete and wallet-post promotion payment"
+      );
+    }
+  } else {
+    await client.query(
+      `
+      UPDATE payments
+      SET
+        wallet_transaction_id = $1,
+        wallet_posted = TRUE
+      WHERE id = $2
+      `,
+      [
+        walletResult.transaction.id,
+        paymentResult.rows[0].id,
+      ]
+    );
+  }
 
   /*
    * If this is a promotion payment,

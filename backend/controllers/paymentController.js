@@ -1,4 +1,5 @@
 const axios = require("axios");
+const crypto = require("crypto");
 const pool = require("../config/db");
 const { creditWallet } = require("../services/walletService");
 const {
@@ -69,7 +70,7 @@ exports.initializePayment = async (req, res) => {
 
     const property = propertyResult.rows[0];
 
-    if (property.owner_id !== userId) {
+    if (Number(property.owner_id) !== Number(userId)) {
       return res.status(403).json({
         error: "You can only promote your own property",
       });
@@ -82,31 +83,69 @@ exports.initializePayment = async (req, res) => {
     }
 
     const amount = PROMOTION_PLANS[normalizedPlan];
+    const reference = `pnh_promo_${crypto.randomUUID().replace(/-/g, "")}`;
 
-    const response = await axios.post(
-      "https://api.paystack.co/transaction/initialize",
-      {
-        email,
-        amount: amount * 100,
-        callback_url: `${(
-          process.env.FRONTEND_URL ||
-          "https://propertynesthomes.com"
-        ).replace(/\/+$/, "")}/dashboard?promotion=return`,
-
-        metadata: {
-          user_id: userId,
-          property_id: property_id,
-          payment_type: "promotion",
-          plan: normalizedPlan,
-          promotion_amount: amount,
-        },
-      },
-      {
-        headers: paystackHeaders(),
-      }
+    // Save the pending payment before redirecting the customer to Paystack.
+    await pool.query(
+      `
+      INSERT INTO payments
+      (
+        user_id,
+        property_id,
+        amount,
+        payment_type,
+        status,
+        reference,
+        currency,
+        gateway,
+        wallet_posted,
+        promotion_plan
+      )
+      VALUES ($1, $2, $3, 'promotion', 'pending', $4, 'NGN', 'paystack', FALSE, $5)
+      `,
+      [userId, property_id, amount, reference, normalizedPlan]
     );
 
-    return res.json(response.data);
+    try {
+      const response = await axios.post(
+        "https://api.paystack.co/transaction/initialize",
+        {
+          email,
+          amount: amount * 100,
+          reference,
+          callback_url: `${(
+            process.env.FRONTEND_URL ||
+            "https://propertynesthomes.com"
+          ).replace(/\/+$/, "")}/dashboard?promotion=return`,
+          metadata: {
+            user_id: userId,
+            property_id: property_id,
+            payment_type: "promotion",
+            plan: normalizedPlan,
+            promotion_amount: amount,
+          },
+        },
+        {
+          headers: paystackHeaders(),
+        }
+      );
+
+      const paystackData = response.data?.data;
+
+      if (
+        !response.data?.status ||
+        !paystackData?.authorization_url ||
+        String(paystackData.reference) !== reference
+      ) {
+        throw new Error("Paystack did not confirm the expected payment reference.");
+      }
+
+      return res.json(response.data);
+    } catch (error) {
+      // Keep the payment pending when initialization has an uncertain outcome.
+      // Paystack may have accepted the request even if the response was lost.
+      throw error;
+    }
   } catch (error) {
     console.error(
       "Paystack initialization error:",
